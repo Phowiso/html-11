@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Browser History · Canvas · Web Worker — Demo</title>
+  <style>
+    :root{font-family:Inter,Segoe UI,Roboto,Arial,Helvetica,sans-serif;color:#111}
+    body{margin:0;background:#f6f8fb;padding:20px}
+    header{display:flex;gap:12px;align-items:center;margin-bottom:16px}
+    button{padding:8px 12px;border-radius:8px;border:1px solid #ccd;background:#fff;cursor:pointer}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    .container{display:grid;grid-template-columns:260px 1fr;gap:16px}
+    nav{background:#fff;padding:12px;border-radius:10px;border:1px solid #e0e6ef}
+    main{background:#fff;padding:16px;border-radius:10px;border:1px solid #e0e6ef;min-height:520px}
+    a.link{display:block;padding:8px;border-radius:6px;color:#0366d6;text-decoration:none;margin-bottom:6px}
+    .section{display:none}
+    .active{display:block}
+    .row{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+    canvas{border-radius:8px;border:1px solid #dbe6ff;background:white;display:block}
+    .status{padding:8px;border-radius:8px;background:#eef7ff;border:1px solid #d5eefc;margin-top:8px}
+    .small{font-size:13px;color:#334}
+    input[type=number]{width:160px;padding:6px}
+    progress{width:100%}
+    footer{margin-top:12px;font-size:13px;color:#666}
+  </style>
+</head>
+<body>
+  <header>
+    <button id="backBtn" title="Назад">⬅️ Назад</button>
+    <button id="forwardBtn" title="Вперед">➡️ Вперед</button>
+    <h2 style="margin:0 0 0 8px">Demo: История — Canvas — Web Worker</h2>
+  </header>
+
+  <div class="container">
+    <nav>
+      <strong>Навигация (SPA)</strong>
+      <a href="#home" class="link" data-page="home">Главная</a>
+      <a href="#canvas" class="link" data-page="canvas">Canvas & Анимация</a>
+      <a href="#worker" class="link" data-page="worker">Web Worker</a>
+      <hr/>
+      <div class="small">Советы:</div>
+      <ul class="small">
+        <li>Используйте кнопки «Назад/Вперед» и history API.</li>
+        <li>Canvas: рисуйте мышью, создавайте объекты, тестируйте FPS.</li>
+        <li>Worker: запускайте тяжёлые вычисления — UI остаётся отзывчивым.</li>
+      </ul>
+    </nav>
+
+    <main>
+      <div id="home" class="section active">
+        <h3>Главная</h3>
+        <p>Это демонстрационная страница, объединяющая три темы: навигация через историю браузера, Canvas-анимация и Web Worker.</p>
+        <p>Нажмите на пункты слева или используйте кнопки <em>Назад/Вперед</em> вверху.</p>
+      </div>
+
+      <div id="canvas" class="section">
+        <h3>Canvas & Анимация</h3>
+        <div class="row">
+          <button id="toggleDraw">Режим рисования: ВЫКЛ</button>
+          <button id="clearCanvas">Очистить</button>
+          <button id="addBalls">Добавить 100 шаров</button>
+          <button id="pauseAnim">Пауза</button>
+          <label class="small">Скорость: <input id="speedRange" type="range" min="0.1" max="3" step="0.1" value="1"/></label>
+        </div>
+        <canvas id="myCanvas" width="800" height="400"></canvas>
+        <div class="row">
+          <div class="status" id="canvasStatus">FPS: <span id="fps">0</span> · Объектов: <span id="count">0</span></div>
+          <div style="flex:1"></div>
+        </div>
+        <p class="small">Нарисуйте на холсте мышью (включите режим рисования), или добавьте анимированные объекты (шары). Анимация использует <code>requestAnimationFrame</code> и оптимизирована — при сложной нагрузке рендер частично отключается для минимизации лагов.</p>
+      </div>
+
+      <div id="worker" class="section">
+        <h3>Web Worker — вычисление простых чисел</h3>
+        <p>Этот пример вычисляет простые числа методом решета Эратосфена до N в фоновой нити (Web Worker). Работает без блокировки UI.</p>
+        <div class="row">
+          <label>До N: <input id="nValue" type="number" min="1000" value="2000000"/></label>
+          <button id="startWorker">Запустить</button>
+          <button id="abortWorker" disabled>Отменить</button>
+        </div>
+        <progress id="prog" value="0" max="100" style="height:14px"></progress>
+        <div class="status" id="workerStatus">Готов.</div>
+        <details style="margin-top:8px"><summary>Результат</summary>
+          <pre id="result" style="max-height:200px;overflow:auto;padding:8px;background:#f7f9fc;border-radius:6px"></pre>
+        </details>
+      </div>
+
+    <footer>Реализовано: history.pushState / popstate, Canvas API, requestAnimationFrame, Web Worker (Blob). Обработка ошибок и уведомления включены.</footer>
+    </main>
+  </div>
+
+  <script>
+  // ===================== Navigation (History API) =====================
+  (function(){
+    const links = document.querySelectorAll('.link');
+    const sections = document.querySelectorAll('.section');
+    const backBtn = document.getElementById('backBtn');
+    const forwardBtn = document.getElementById('forwardBtn');
+
+    // initialize history tracking via sequence numbers
+    if(!history.state){
+      history.replaceState({page:'home', seq:0}, '', '#home');
+      window._minSeq = 0;
+      window._maxSeq = 0;
+    } else {
+      window._minSeq = history.state.seq || 0;
+      window._maxSeq = history.state.seq || 0;
+    }
+
+    function setActive(page){
+      sections.forEach(s => s.id === page ? s.classList.add('active') : s.classList.remove('active'));
+    }
+
+    function navigate(page){
+      // update seq
+      const nextSeq = (history.state && typeof history.state.seq === 'number') ? history.state.seq + 1 : (window._maxSeq + 1);
+      history.pushState({page:page, seq:nextSeq}, '', '#'+page);
+      window._maxSeq = Math.max(window._maxSeq, nextSeq);
+      updateButtons();
+      setActive(page);
+      showToast(`Перешли на: ${page}`);
+    }
+
+    links.forEach(a=>a.addEventListener('click', (e)=>{
+      e.preventDefault();
+      const page = a.getAttribute('data-page');
+      navigate(page);
+    }));
+
+    // Back/Forward buttons using browser history
+    backBtn.addEventListener('click', ()=>{ history.back(); });
+    forwardBtn.addEventListener('click', ()=>{ history.forward(); });
+
+    window.addEventListener('popstate', (ev)=>{
+      const state = ev.state || {page:'home', seq:0};
+      // update minSeq if user went back beyond
+      window._minSeq = Math.min(window._minSeq, state.seq || 0);
+      // NOTE: we don't change _maxSeq here; it reflects the maximum seq we've pushed
+      setActive(state.page || 'home');
+      updateButtons();
+      showToast(`popstate: ${state.page}`);
+    });
+
+    function updateButtons(){
+      const curSeq = (history.state && typeof history.state.seq === 'number') ? history.state.seq : 0;
+      backBtn.disabled = curSeq <= window._minSeq;
+      forwardBtn.disabled = curSeq >= window._maxSeq;
+    }
+
+    // run on load to set UI
+    setActive((history.state && history.state.page) || 'home');
+    updateButtons();
+
+    // small toast area
+    function showToast(msg){
+      const t = document.createElement('div');
+      t.textContent = msg;
+      t.style.position='fixed';t.style.right='18px';t.style.bottom='18px';t.style.padding='8px 12px';
+      t.style.background='#0b76ff';t.style.color='white';t.style.borderRadius='8px';t.style.boxShadow='0 6px 18px rgba(11,118,255,.16)';
+      document.body.appendChild(t);
+      setTimeout(()=>{t.style.transition='opacity .5s'; t.style.opacity=0;},1200);
+      setTimeout(()=>t.remove(),1800);
+    }
+
+    window.showToast = showToast; // expose for other modules
+  })();
+
+  // ===================== Canvas & Animation =====================
+  (function(){
+    const canvas = document.getElementById('myCanvas');
+    const ctx = canvas.getContext('2d');
+    const fpsEl = document.getElementById('fps');
+    const countEl = document.getElementById('count');
+    const toggleDrawBtn = document.getElementById('toggleDraw');
+    const clearBtn = document.getElementById('clearCanvas');
+    const addBallsBtn = document.getElementById('addBalls');
+    const pauseBtn = document.getElementById('pauseAnim');
+    const speedRange = document.getElementById('speedRange');
+
+    let drawMode = false;
+    let drawing = false;
+    let isPaused = false;
+    let speed = 1;
+
+    let balls = []; // animated objects
+
+    function rand(min,max){return Math.random()*(max-min)+min}
+
+    class Ball{
+      constructor(x,y,r){
+        this.x=x;this.y=y;this.r=r||rand(6,18);
+        this.vx=rand(-200,200);
+        this.vy=rand(-200,200);
+        this.color = `hsl(${Math.floor(rand(0,360))} 70% 50%)`;
+      }
+      step(dt){
+        this.x += this.vx * dt * speed;
+        this.y += this.vy * dt * speed;
+        // bounce
+        if(this.x - this.r < 0){ this.x = this.r; this.vx *= -1; }
+        if(this.x + this.r > canvas.width){ this.x = canvas.width - this.r; this.vx *= -1; }
+        if(this.y - this.r < 0){ this.y = this.r; this.vy *= -1; }
+        if(this.y + this.r > canvas.height){ this.y = canvas.height - this.r; this.vy *= -1; }
+      }
+      draw(ctx){
+        ctx.beginPath();
+        ctx.arc(this.x,this.y,this.r,0,Math.PI*2);
+        ctx.fillStyle = this.color;
+        ctx.fill();
+      }
+    }
+
+    // drawing with mouse
+    canvas.addEventListener('pointerdown', (e)=>{
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left; const y = e.clientY - rect.top;
+      if(drawMode){ drawing = true; ctx.beginPath(); ctx.moveTo(x,y); }
+      else { // add a single ball
+        balls.push(new Ball(x,y,12));
+        countEl.textContent = balls.length;
+      }
+    });
+    canvas.addEventListener('pointermove', (e)=>{
+      if(!drawing) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left; const y = e.clientY - rect.top;
+      ctx.lineTo(x,y); ctx.stroke();
+    });
+    canvas.addEventListener('pointerup', ()=>{ drawing=false; });
+    canvas.addEventListener('pointerleave', ()=>{ drawing=false; });
+
+    toggleDrawBtn.addEventListener('click', ()=>{
+      drawMode = !drawMode; toggleDrawBtn.textContent = `Режим рисования: ${drawMode? 'ВКЛ':'ВЫКЛ'}`;
+    });
+
+    clearBtn.addEventListener('click', ()=>{
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      showToast('Холст очищен');
+    });
+
+    addBallsBtn.addEventListener('click', ()=>{
+      for(let i=0;i<100;i++) balls.push(new Ball(rand(20,780), rand(20,380)));
+      countEl.textContent = balls.length;
+      showToast('Добавлено 100 шаров');
+    });
+
+    pauseBtn.addEventListener('click', ()=>{
+      isPaused = !isPaused; pauseBtn.textContent = isPaused ? 'Возобновить' : 'Пауза';
+    });
+
+    speedRange.addEventListener('input', ()=>{ speed = parseFloat(speedRange.value); });
+
+    // animation loop with FPS calculation and basic performance guard
+    let last = performance.now();
+    let fpsSmoothing = 0.9, fps = 60;
+    let frameCount = 0; let lastMeasure = performance.now();
+
+    function frame(now){
+      const dt = Math.min(0.05, (now - last)/1000); // clamp dt to avoid huge jumps after tab inactive
+      last = now;
+
+      if(!isPaused){
+        // physics update
+        for(let b of balls) b.step(dt);
+      }
+
+      // clear and draw
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      // draw balls efficiently: batch paths
+      ctx.save();
+      for(let b of balls){ b.draw(ctx); }
+      ctx.restore();
+
+      // fps
+      frameCount++;
+      if(now - lastMeasure >= 500){
+        const instFps = (frameCount * 1000) / (now - lastMeasure);
+        fps = fps * fpsSmoothing + instFps * (1-fpsSmoothing);
+        fpsEl.textContent = Math.round(fps);
+        countEl.textContent = balls.length;
+        frameCount = 0; lastMeasure = now;
+
+        // performance guard: if fps drops too low, drop some balls
+        if(fps < 20 && balls.length > 200){
+          const remove = Math.ceil(balls.length * 0.25);
+          balls.splice(0, remove);
+          showToast(`FPS низкий — удалено ${remove} объектов для отзывчивости`);
+        }
+      }
+
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    // expose for debugging
+    window._canvasDemo = {balls, addBall:()=>balls.push(new Ball(100,100))};
+  })();
+
+  // ===================== Web Worker (Blob) =====================
+  (function(){
+    const startBtn = document.getElementById('startWorker');
+    const abortBtn = document.getElementById('abortWorker');
+    const nInput = document.getElementById('nValue');
+    const prog = document.getElementById('prog');
+    const status = document.getElementById('workerStatus');
+    const result = document.getElementById('result');
+
+    let worker = null;
+
+    const workerCode = `
+      self.onmessage = function(e){
+        const {cmd, n} = e.data || {};
+        if(cmd === 'start'){
+          try{
+            const N = +n;
+            if(!Number.isFinite(N) || N <= 1) throw new Error('Неверное N');
+            // Sieve of Eratosthenes with chunked progress updates
+            const isPrime = new Uint8Array(N+1);
+            isPrime.fill(1);
+            isPrime[0] = isPrime[1] = 0;
+            const limit = Math.floor(Math.sqrt(N));
+            let count = 0;
+            for(let p=2;p<=limit;p++){
+              if(isPrime[p]){
+                for(let mult = p*p; mult<=N; mult += p) isPrime[mult] = 0;
+              }
+              if(p % 100 === 0){
+                // send progress
+                const progress = Math.floor((p/limit) * 80);
+                self.postMessage({type:'progress', progress});
+              }
+            }
+            // collect primes in chunks to avoid huge single message
+            const primes = [];
+            for(let i=2;i<=N;i++) if(isPrime[i]) primes.push(i);
+            self.postMessage({type:'progress', progress:95});
+            // final result (we'll only send count and first/last few to avoid enormous data)
+            const res = {count:primes.length, sample:primes.slice(0,10), lastSample:primes.slice(Math.max(0,primes.length-10))};
+            self.postMessage({type:'done', result:res});
+          }catch(err){
+            self.postMessage({type:'error', message: err && err.message ? err.message : ''+err});
+          }
+        }
+      };
+      self.onerror = function(e){ self.postMessage({type:'error', message: e.message || String(e)}); };
+    `;
+
+    function createWorker(){
+      const blob = new Blob([workerCode], {type:'application/javascript'});
+      const url = URL.createObjectURL(blob);
+      const w = new Worker(url);
+      URL.revokeObjectURL(url);
+      return w;
+    }
+
+    startBtn.addEventListener('click', ()=>{
+      if(worker) { showToast('Worker уже запущен'); return; }
+      const N = parseInt(nInput.value,10);
+      if(!Number.isFinite(N) || N <= 10){ status.textContent = 'Введите корректное N (>10)'; return; }
+
+      worker = createWorker();
+      prog.value = 0; prog.max = 100; status.textContent = 'Запущено...'; result.textContent = '';
+      abortBtn.disabled = false; startBtn.disabled = true;
+
+      worker.onmessage = function(e){
+        const data = e.data || {};
+        if(data.type === 'progress'){
+          prog.value = data.progress;
+          status.textContent = `Вычисление... ${data.progress}%`;
+        } else if(data.type === 'done'){
+          prog.value = 100; status.textContent = `Готово — найдено ${data.result.count} простых числ.`;
+          result.textContent = `count: ${data.result.count}\nfirst: ${data.result.sample.join(', ')}\nlast: ${data.result.lastSample.join(', ')}`;
+          showToast('Web Worker завершил работу успешно');
+          worker.terminate(); worker = null; abortBtn.disabled=true; startBtn.disabled=false;
+        } else if(data.type === 'error'){
+          status.textContent = 'Ошибка в воркере: '+data.message;
+          result.textContent = '';
+          showToast('Ошибка в воркере');
+          worker.terminate(); worker = null; abortBtn.disabled=true; startBtn.disabled=false;
+        }
+      };
+      worker.onerror = function(err){
+        status.textContent = 'onerror: '+(err.message||err.type||'');
+        showToast('Ошибка: '+(err.message||'unknown'));
+        worker.terminate(); worker=null; abortBtn.disabled=true; startBtn.disabled=false;
+      };
+
+      // start
+      try{
+        worker.postMessage({cmd:'start', n:N});
+      }catch(err){
+        status.textContent = 'Не удалось отправить сообщение в воркер';
+        showToast('Ошибка при старте воркера');
+        worker.terminate(); worker=null; abortBtn.disabled=true; startBtn.disabled=false;
+      }
+    });
+
+    abortBtn.addEventListener('click', ()=>{
+      if(!worker) return;
+      try{ worker.terminate(); showToast('Воркeр отменён'); status.textContent = 'Отменено пользователем'; }
+      catch(e){ status.textContent = 'Ошибка при отмене'; }
+      worker = null; abortBtn.disabled=true; startBtn.disabled=false; prog.value=0;
+    });
+  })();
+
+  // ===================== Error handling & global hooks =====================
+  window.addEventListener('error', function(e){
+    console.error('Global error', e);
+    showToast('Глобальная ошибка: '+(e.message||'')); 
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    console.error('Unhandled rejection', e);
+    showToast('Promise rejected: '+(e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+  });
+  </script>
+</body>
+</html>
